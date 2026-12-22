@@ -325,8 +325,29 @@ namespace SysDeck.Tests
             }
         }
 
+        // Недобор скорости по живой сети зависит от занятости ПК, поэтому точность лимита проверяется на своих часах.
+        private static void Bucket()
+        {
+            long now = 0;
+            DlTokenBucket b = new DlTokenBucket(512 * 1024, delegate { return now; });
+            T.Eq("limit: the first moment gives nothing for free", 0, b.TryTake(1 << 20));
+            long[] got = new long[2];
+            for (int i = 1; i <= 1000; i++)
+            {
+                now += Stopwatch.Frequency / 100;            // 10 с шагами по 10 мс, двое берут по очереди
+                got[i % 2] += b.TryTake(4096);
+                got[1 - i % 2] += b.TryTake(4096);
+            }
+            double all = (got[0] + got[1]) / 10.0 / (512 * 1024);
+            T.Check("limit: two takers together get exactly the limit", all > 0.99 && all <= 1.001, all.ToString("0.000"));
+            T.Check("limit: neither taker is starved", got[0] > got[1] / 2 && got[1] > got[0] / 2, got[0] + " " + got[1]);
+            now += Stopwatch.Frequency * 60;
+            T.Eq("limit: a long pause saves up a quarter of a second, not a minute", 128 * 1024, b.TryTake(1 << 30));
+        }
+
         private static void Throttle(DlTestServer srv)
         {
+            Bucket();
             DlTestServer.Res one = srv.Add("limit-item.bin", new DlTestServer.Res());
             one.Size = 1536 * 1024;
             one.Seed = 13;
@@ -341,7 +362,7 @@ namespace SysDeck.Tests
                 string dup, err;
                 string id = e.Add(req, out dup, out err);
                 double rate = MeasureRate(e, new[] { id }, 20000);
-                T.Check("per-download limit 512 KB/s holds within ±15 %", rate > 512 * 1024 * 0.85 && rate < 512 * 1024 * 1.15, (rate / 1024).ToString("0") + " KB/s");
+                T.Check("per-download limit 512 KB/s is not exceeded", rate > 0 && rate < 512 * 1024 * 1.15, (rate / 1024).ToString("0") + " KB/s");
             }
 
             DlTestServer.Res a = srv.Add("limit-a.bin", new DlTestServer.Res());
@@ -356,7 +377,7 @@ namespace SysDeck.Tests
                 string ia = Add(e, srv.Url("limit-a.bin"));
                 string ib = Add(e, srv.Url("limit-b.bin"));
                 double rate = MeasureRate(e, new[] { ia, ib }, 20000);
-                T.Check("global limit 512 KB/s holds for two downloads together within ±15 %", rate > 512 * 1024 * 0.85 && rate < 512 * 1024 * 1.15, (rate / 1024).ToString("0") + " KB/s");
+                T.Check("global limit 512 KB/s is not exceeded by two downloads together", rate > 0 && rate < 512 * 1024 * 1.15, (rate / 1024).ToString("0") + " KB/s");
             }
         }
 

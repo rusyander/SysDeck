@@ -13,12 +13,19 @@ namespace SysDeck.Downloads
     internal sealed class DlTokenBucket
     {
         private readonly object _gate = new object();
-        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly Func<long> _clock;      // такты Stopwatch; тест подставляет свои, чтобы не зависеть от занятости ПК
         private long _rate;          // байт в секунду; 0 — без ограничения
         private double _tokens;
         private long _lastTicks;
 
-        public DlTokenBucket(long bytesPerSecond) { _rate = Math.Max(0, bytesPerSecond); }
+        public DlTokenBucket(long bytesPerSecond) : this(bytesPerSecond, Stopwatch.GetTimestamp) { }
+
+        internal DlTokenBucket(long bytesPerSecond, Func<long> clock)
+        {
+            _rate = Math.Max(0, bytesPerSecond);
+            _clock = clock;
+            _lastTicks = clock();
+        }
 
         public long Rate
         {
@@ -42,7 +49,7 @@ namespace SysDeck.Downloads
 
         private void Refill()
         {
-            long now = _clock.ElapsedTicks;
+            long now = _clock();
             if (_rate > 0)
             {
                 _tokens += (now - _lastTicks) * (double)_rate / Stopwatch.Frequency;
