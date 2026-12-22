@@ -71,7 +71,7 @@ namespace SysDeck.Tests
 
             byte[] missing = ZipOf(new ZipItem("v/bin/ffmpeg.exe", ff, true));
             T.Eq("tv zip: missing ffprobe refused", false, TvZip.Extract(new MemoryStream(missing), Wanted(dir), 1 << 20, null, out error));
-            T.Check("tv zip: error names the missing file", error.Contains("bin/ffprobe.exe"), error);
+            T.Check("tv zip: error names the missing file", error.Contains("ffprobe.exe"), error);
             T.Eq("tv zip: extracted half removed", 0, Directory.GetFiles(dir).Length);
 
             byte[] evil = ZipOf(new ZipItem("../bin/ffmpeg.exe", ff, true), new ZipItem("v/bin/ffprobe.exe", fp, true));
@@ -222,14 +222,14 @@ namespace SysDeck.Tests
         }
 
         // ---------- фикстуры ----------
-        private sealed class ZipItem
+        internal sealed class ZipItem
         {
             public string Name; public byte[] Data; public bool Deflate; public bool BadCrc;
             public ZipItem(string name, byte[] data, bool deflate) { Name = name; Data = data; Deflate = deflate; }
         }
 
         // Zip собирается здесь же, независимо от распаковщика: локальные заголовки, центральный каталог, EOCD.
-        private static byte[] ZipOf(params ZipItem[] items)
+        internal static byte[] ZipOf(params ZipItem[] items)
         {
             MemoryStream ms = new MemoryStream();
             BinaryWriter w = new BinaryWriter(ms);
@@ -281,7 +281,7 @@ namespace SysDeck.Tests
             return ~c;
         }
 
-        private static byte[] Pattern(int n, int seed)
+        internal static byte[] Pattern(int n, int seed)
         {
             byte[] b = new byte[n];
             Random r = new Random(seed);

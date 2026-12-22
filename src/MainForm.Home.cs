@@ -201,6 +201,7 @@ namespace SysDeck
             top.Controls.Add(_btnHomeStop);
             top.Controls.Add(gallery);
             top.Controls.Add(downloads);
+            top.Controls.Add(VoiceHomeButton());
             top.Controls.Add(displays);
             top.Controls.Add(audio);
             top.Controls.Add(keys);

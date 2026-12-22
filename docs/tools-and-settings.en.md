@@ -121,7 +121,7 @@ mode), terminates candidates, purges memory and writes to history. Disk cleanup 
 uninstallation are **never** run by the timer — manual only.
 
 ## System tray
-The tray icon changes color: green — clean, orange — candidates found. Double-click
+The tray icon changes color: green — clean, orange — candidates found, red — a conversation is being recorded. Double-click
 opens the window. Right-click menu: Scan, Clean, Purge Standby Memory, ⚡ Boost, toggle
 auto-clean, the Capture submenu (screenshots, screenshots folder, settings — see
 [Capture](capture.en.md)), restart as administrator (for when raising rights once for the whole window is simpler), exit. Closing the window minimizes the app to

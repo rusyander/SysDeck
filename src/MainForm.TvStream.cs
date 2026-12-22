@@ -96,6 +96,11 @@ namespace SysDeck
             b.MouseEnter += delegate { _lblToolsInfo.Text = b.Text + " — " + desc; };
             _toolTips.SetToolTip(b, desc);
             flow.Controls.Add(b);
+            Button voice = MkFlowButton(Tr.S("🎙 Запись разговора", "🎙 Conversation recorder"), 220, false);
+            voice.Click += delegate { VoiceOpen(); };
+            voice.MouseEnter += delegate { _lblToolsInfo.Text = voice.Text + " — " + VoiceHint(); };
+            _toolTips.SetToolTip(voice, VoiceHint());
+            flow.Controls.Add(voice);
             Label head = new Label();
             head.Text = Tr.S("Медиа", "Media");
             head.Name = "section";

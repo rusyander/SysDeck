@@ -130,6 +130,28 @@ namespace SysDeck.Downloads
             return sb.ToString();
         }
 
+        // Задание Windows: закрылся последний его дескриптор (в том числе вместе с этим процессом) — закрылись и дети.
+        // Zero — задание создать не удалось, процесс работает без него.
+        internal static IntPtr NewKillJob()
+        {
+            IntPtr job = CreateJobObject(IntPtr.Zero, null);
+            if (job == IntPtr.Zero) return job;
+            ExtendedLimit info = new ExtendedLimit();
+            info.Basic.LimitFlags = KillOnJobClose;
+            if (SetInformationJobObject(job, JobObjectExtendedLimitInformation, ref info, Marshal.SizeOf(typeof(ExtendedLimit)))) return job;
+            CloseHandle(job);
+            return IntPtr.Zero;
+        }
+
+        internal static void AddToJob(IntPtr job, Process p)
+        {
+            if (job == IntPtr.Zero) return;
+            try { AssignProcessToJobObject(job, p.Handle); }
+            catch (InvalidOperationException) { }
+        }
+
+        internal static void CloseJob(IntPtr job) { if (job != IntPtr.Zero) CloseHandle(job); }
+
         // Без оболочки и окна; stdout — не больше maxStdout байт (больше — процесс закрывается), stderr — хвост 4 КиБ.
         internal static MdRunResult Run(string exe, string args, int timeoutMs, Func<bool> cancel, long maxStdout)
         {
@@ -145,17 +167,7 @@ namespace SysDeck.Downloads
             bool tooLarge = false;
             try
             {
-                job = CreateJobObject(IntPtr.Zero, null);
-                if (job != IntPtr.Zero)
-                {
-                    ExtendedLimit info = new ExtendedLimit();
-                    info.Basic.LimitFlags = KillOnJobClose;
-                    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, ref info, Marshal.SizeOf(typeof(ExtendedLimit))))
-                    {
-                        CloseHandle(job);
-                        job = IntPtr.Zero;
-                    }
-                }
+                job = NewKillJob();
                 ProcessStartInfo psi = new ProcessStartInfo(exe, args ?? "");
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
@@ -172,11 +184,7 @@ namespace SysDeck.Downloads
                 catch (InvalidOperationException ex) { r.StartError = ex.Message; return r; }
                 if (p == null) { r.StartError = "no process"; return r; }
                 // Сразу после старта: распаковщик PyInstaller порождает второй процесс не раньше, чем распакуется.
-                if (job != IntPtr.Zero)
-                {
-                    try { AssignProcessToJobObject(job, p.Handle); }
-                    catch (InvalidOperationException) { }
-                }
+                AddToJob(job, p);
                 try { p.StandardInput.Close(); }
                 catch (IOException) { }
                 Process proc = p;

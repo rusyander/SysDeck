@@ -325,6 +325,8 @@ namespace SysDeck.Capture
                 case "mic-access-denied": return Tr.S("микрофон запрещён в «Параметры → Конфиденциальность → Микрофон»", "the microphone is blocked in Settings → Privacy → Microphone");
                 case "mic-no-device": return Tr.S("микрофон не найден — запись без него", "no microphone found — recording without it");
                 case "mic-device-in-use": return Tr.S("микрофон занят другой программой", "the microphone is used exclusively by another app");
+                case "mic-replaced": return Tr.S("выбранный микрофон не подключён — пишется микрофон по умолчанию", "the selected microphone is not connected — recording the default one");
+                case "system-replaced": return Tr.S("выбранное устройство вывода не подключено — пишется звук устройства по умолчанию", "the selected output is not connected — recording the default one");
                 case "system-no-device": return Tr.S("нет устройства вывода звука — запись без звука системы", "no audio output device — recording without system sound");
                 case "system-device-in-use": return Tr.S("устройство вывода занято другой программой", "the audio output is used exclusively by another app");
                 case "system-no-service": case "mic-no-service": return Tr.S("служба «Windows Audio» не работает", "the Windows Audio service is not running");

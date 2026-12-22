@@ -301,6 +301,9 @@ namespace SysDeck.Tests
             // Этот же exe запускается тестами «как браузер» (native messaging host) — до изоляции и прогона.
             int hostCode;
             if (SysDeck.Downloads.DlBridge.TryRun(args, out hostCode)) return hostCode;
+            // И как процесс распознавания речи — с движком из теста.
+            SysDeck.Voice.VoiceWorker.EngineFactory = VoiceWorkerTests.Engine;
+            if (SysDeck.Voice.VoiceWorker.TryRun(args, out hostCode)) return hostCode;
             _only = args != null && args.Length > 0 ? args : null;
             // Слепок настоящего конфига пользователя: в конце сверяем, что он не изменился.
             string realConfig = Path.Combine(
@@ -352,6 +355,7 @@ namespace SysDeck.Tests
                 Area("torrent", TorrentTests.Run);
                 Area("media", MediaTests.Run);
                 Area("tvstream", TvStreamTests.Run);
+                Area("voice", VoiceTests.Run);
             }
             finally
             {

@@ -15,7 +15,7 @@ namespace SysDeck
         private RichTextBox _rtbTools;
         private Label _lblToolsInfo, _lblToolsLog;
         private Button _btnToolsStop, _btnHiber;
-        private ToolTip _toolTips;
+        private readonly ToolTip _toolTips = new ToolTip();     // с начала: подсказки нужны и «Главной», которая строится раньше
         private int _toolsBusy;
         private volatile bool _toolsCancel;
         private readonly Dictionary<string, Button> _toolButtons = new Dictionary<string, Button>();
@@ -36,7 +36,6 @@ namespace SysDeck
         {
             Panel tab = new Panel();
             tab.Padding = new Padding(14, 12, 14, 12);
-            _toolTips = new ToolTip();
             _toolTips.AutoPopDelay = 20000;
             _toolTips.InitialDelay = 400;
 

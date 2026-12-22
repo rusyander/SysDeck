@@ -23,6 +23,8 @@ status after the last check), a big **⚡ Boost** button and a table of checks.
   double-click opens the relevant tab, runs a tool, or runs the boost itself. The status is
   colour-coded (green / blue / orange). The check runs when Home is first shown and repeats
   on its own once the last one is older than an hour.
+- **Record a conversation** — opens the [conversation recorder](voice.en.md): microphone and speaker sound turned into text,
+  split by voice. While it records, the button reads “● Recording a conversation”.
 
 ## Scanning
 For each process it collects: name, PID, PPID, path, uptime, CPU %, RAM, whether

@@ -46,6 +46,7 @@ namespace SysDeck
             menu.MenuItems.Add(_miAuto);
             menu.MenuItems.Add(CapTrayMenu());
             menu.MenuItems.Add(TvTrayMenu());
+            menu.MenuItems.Add(VoiceTrayMenu());
             menu.MenuItems.Add("-");
             menu.MenuItems.Add(new MenuItem(Tr.S("Перезапустить от администратора", "Restart as administrator"), delegate { RestartAsAdmin(); }));
             menu.MenuItems.Add(new MenuItem(Tr.S("Выход", "Exit"), delegate { ExitApp(); }));
@@ -76,6 +77,7 @@ namespace SysDeck
             // процесс оставался жить без окна и без значка в трее.
             DlAttach();
             TvShutdown();   // то же для окна «ТВ-трансляция»; заодно гасит сервер и ffmpeg
+            VoiceShutdown();   // запись дописывается на диск, процесс распознавания гасится
             Application.Exit();
         }
 
@@ -126,7 +128,12 @@ namespace SysDeck
             int candidates = 0;
             foreach (ProcInfo p in _lastScan) if (p.IsCandidate) candidates++;
             if (_tray == null) return;
-            if (candidates > 0)
+            if (_voiceInTray)       // микрофон включён — это важнее кандидатов, и видно должно быть при любом окне
+            {
+                _tray.Icon = _iconVoice;
+                _tray.Text = Tr.S("SysDeck · идёт запись разговора", "SysDeck · recording a conversation");
+            }
+            else if (candidates > 0)
             {
                 _tray.Icon = _iconActive;
                 _tray.Text = Tr.S("SysDeck · кандидатов: ", "SysDeck · candidates: ") + candidates;

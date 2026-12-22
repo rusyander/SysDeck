@@ -18,6 +18,7 @@ the [README](../README.en.md) at the repository root. [🇷🇺 Русский](
 | [Tools and settings](tools-and-settings.en.md) | Tools, long operations, remembered selections, themes, tray, settings, history |
 | [Scripts](scripts.en.md) | built-in maintenance scripts: installation, parameters, Task Scheduler tasks, rights |
 | [TV streaming](tv-stream.en.md) | video from the computer on a Hisense TV: the steps window, Media Station X, ffmpeg in one click, firewall, the standalone PC Stream |
+| [Conversation recorder](voice.en.md) | the microphone and the speaker sound into text: who said what and when; one-click model installation, accuracy, licences |
 | [Displays](displays.en.md) | the list of displays and a switch for each: what turning a TV off buys, what the page refuses |
 | [Data and administrator rights](data-and-rights.en.md) | where settings and logs are kept, which operations need rights and how they are requested |
 | [Technical notes](internals.en.md) | WinAPI, parsing winget output, command-line switches, what lives in the repository |

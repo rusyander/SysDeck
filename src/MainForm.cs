@@ -104,6 +104,7 @@ namespace SysDeck
             ResumeLayout(true);
             ClampToScreen();
             TvInit();
+            VoiceInit();
             BuildTray();
             ApplyThemeAll();
 
@@ -404,22 +405,33 @@ namespace SysDeck
                         + (ops != null ? Tr.S("\r\nПродолжается: ", "\r\nStill running: ") + ops : ""), ToolTipIcon.Info);
                     return;
                 }
-                // Реальный выход: гасим фоновую работу, иначе поток анализа продолжает
-                // обходить диск, а BeginInvoke на закрытое окно бросает исключение.
-                _closing = true;
-                // Открепленное окно загрузок держит страницу у себя: без этого оно осталось бы висеть после выхода.
-                DlAttach();
-                // Память выбора пишется по таймеру, чтобы «Все»/«Ничего» не били по диску
-                // сотней записей подряд; при выходе ждать этот таймер уже некому.
-                FlushSettingsAutoSave();
-                MemFlush();
-                _engine.CancelDiskWork();
-                // Элевированного помощника отсюда не убить — он выше по правам. Ему кладут
-                // флаг остановки; он и сам заметит, что родителя больше нет.
-                RamShutdown();
-                if (_monitor != null) { _monitor.Dispose(); _monitor = null; }
-                DisposeThemeGdi();
+                // Windows пока только спрашивает: завершение сеанса может отменить другая программа, и тогда SysDeck
+                // работает дальше. Настоящий конец придёт в FormClosed.
+                if (e.CloseReason == CloseReason.WindowsShutDown) return;
+                Teardown();
             };
+            FormClosed += delegate { Teardown(); };
+        }
+
+        // Реальный выход: гасим фоновую работу, иначе поток анализа продолжает
+        // обходить диск, а BeginInvoke на закрытое окно бросает исключение.
+        private void Teardown()
+        {
+            if (_closing) return;
+            _closing = true;
+            // Открепленное окно загрузок держит страницу у себя: без этого оно осталось бы висеть после выхода.
+            DlAttach();
+            // Память выбора пишется по таймеру, чтобы «Все»/«Ничего» не били по диску
+            // сотней записей подряд; при выходе ждать этот таймер уже некому.
+            FlushSettingsAutoSave();
+            MemFlush();
+            _engine.CancelDiskWork();
+            // Элевированного помощника отсюда не убить — он выше по правам. Ему кладут
+            // флаг остановки; он и сам заметит, что родителя больше нет.
+            RamShutdown();
+            VoiceShutdown();   // завершение сеанса Windows сюда приходит мимо ExitNow; второй вызов ничего не делает
+            if (_monitor != null) { _monitor.Dispose(); _monitor = null; }
+            DisposeThemeGdi();
         }
 
         // Все сообщения — с владельцем (центр окна, а не экрана), заголовком раздела и

@@ -32,6 +32,7 @@ namespace SysDeck
             _iconIdle = MakeIcon(Color.FromArgb(58, 166, 85));    // зелёная — чисто
             _iconActive = MakeIcon(Color.FromArgb(224, 150, 40)); // оранжевая — есть кандидаты
             _iconWindow = MakeIcon(Color.FromArgb(45, 120, 224));  // синяя — иконка окна/панели задач
+            _iconVoice = MakeIcon(Color.FromArgb(214, 48, 49));    // красная — идёт запись разговора
         }
 
         // Многоразмерная иконка из файла (крипче в трее/на панели задач); фолбэк — рисованная.
@@ -408,6 +409,7 @@ namespace SysDeck
             ApplyThemeTo(this);
             RecolorRows(this);
             TvRetheme();
+            VoiceRetheme();
             Control nav = null;
             foreach (Control c in Controls) if (c.Name == "nav") { nav = c; break; }
             if (nav != null) nav.BackColor = _theme.Bg;

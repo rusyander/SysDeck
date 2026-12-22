@@ -51,11 +51,17 @@ namespace SysDeck.TvStream
         // wanted: имя файла → путь, куда его записать. Все должны найтись; при отказе записанное удаляется.
         public static bool Extract(Stream zip, IDictionary<string, string> wanted, long maxBytes, Func<bool> cancel, out string error)
         {
+            return Extract(zip, wanted, maxBytes, cancel, Matches, out error);
+        }
+
+        // matches(имя записи, искомое имя) — архивы кладут файлы по-разному; запись подходит только по решению вызывающего.
+        public static bool Extract(Stream zip, IDictionary<string, string> wanted, long maxBytes, Func<bool> cancel, Func<string, string, bool> matches, out string error)
+        {
             List<string> written = new List<string>();
             bool ok = false;
             try
             {
-                ok = ExtractCore(zip, wanted, maxBytes, cancel, written, out error);
+                ok = ExtractCore(zip, wanted, maxBytes, cancel, matches, written, out error);
                 return ok;
             }
             catch (IOException ex) { error = Bad(ex.Message); return false; }
@@ -73,9 +79,9 @@ namespace SysDeck.TvStream
             }
         }
 
-        private static string Bad(string why) { return Tr.S("архив ffmpeg отклонён: ", "the ffmpeg archive was rejected: ") + why; }
+        private static string Bad(string why) { return Tr.S("архив отклонён: ", "the archive was rejected: ") + why; }
 
-        private static bool ExtractCore(Stream zip, IDictionary<string, string> wanted, long maxBytes, Func<bool> cancel, List<string> written, out string error)
+        private static bool ExtractCore(Stream zip, IDictionary<string, string> wanted, long maxBytes, Func<bool> cancel, Func<string, string, bool> matches, List<string> written, out string error)
         {
             error = "";
             long len = zip.Length;
@@ -112,7 +118,7 @@ namespace SysDeck.TvStream
 
                 string target = null, key = null;
                 foreach (KeyValuePair<string, string> w in wanted)
-                    if (Matches(name, w.Key)) { key = w.Key; target = w.Value; break; }
+                    if (matches(name, w.Key)) { key = w.Key; target = w.Value; break; }
                 if (target == null) continue;
                 if (!found.Add(key)) { error = Bad(Tr.S("файл встречается дважды: ", "the file appears twice: ") + key); return false; }
 
@@ -154,7 +160,7 @@ namespace SysDeck.TvStream
                 }
             }
             foreach (string k in wanted.Keys)
-                if (!found.Contains(k)) { error = Bad(Tr.S("внутри нет ", "missing inside: ") + "bin/" + k); return false; }
+                if (!found.Contains(k)) { error = Bad(Tr.S("внутри нет ", "missing inside: ") + k); return false; }
             return true;
         }
 

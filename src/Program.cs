@@ -97,6 +97,10 @@ namespace SysDeck
                         return;
                     }
 
+            // --voice-worker <задание> — процесс распознавания речи: чужая нативная библиотека живёт в нём, а не в окне.
+            int voiceCode;
+            if (SysDeck.Voice.VoiceWorker.TryRun(args, out voiceCode)) { Environment.ExitCode = voiceCode; return; }
+
             // Переезд со старого имени (папка данных, ключи автозапуска) — раньше любого режима, который читает данные.
             // Хосту расширения некогда ждать остановки старых процессов: браузер ждёт ответа, он работает со старой папкой.
             if (!SysDeck.Downloads.DlBridge.IsHostLaunch(args)) Rebrand.MigrateOnStart();
