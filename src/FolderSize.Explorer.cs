@@ -183,6 +183,57 @@ namespace SysDeck.FolderSize
         }
     }
 
+    // Что сейчас открыто в окне Проводника — без обращения к оболочке. Одного заголовка мало: вкладки «src» двух
+    // разных проектов и переход из A\src в B\src заголовок не меняют.
+    internal struct ExplorerPlace
+    {
+        public readonly IntPtr Hwnd;
+        public readonly IntPtr Tab;         // окно активной вкладки; ноль — у этой Windows вкладок нет
+        public readonly string Title;
+        public readonly IntPtr View;        // окно вида папки, новое на каждый переход; ноль — не смотрели или ещё не создано
+
+        public ExplorerPlace(IntPtr hwnd, IntPtr tab, string title, IntPtr view)
+        {
+            Hwnd = hwnd; Tab = tab; Title = title; View = view;
+        }
+
+        public bool DiffersFrom(ExplorerPlace known)
+        {
+            if (Hwnd != known.Hwnd || Tab != known.Tab || !string.Equals(Title, known.Title, StringComparison.Ordinal)) return true;
+            return View != IntPtr.Zero && known.View != IntPtr.Zero && View != known.View;
+        }
+
+        // Вид папки появился там, где его не было: окно догрузилось, и «не папка» могло быть сказано рано.
+        public bool ViewAppeared(ExplorerPlace known) { return View != IntPtr.Zero && known.View == IntPtr.Zero; }
+    }
+
+    // «Не ответила» превращается в «это не папка», только когда спросили несколько раз и прошло время: события при
+    // перетаскивании окна идут пачкой, и три вопроса подряд укладывались в миг, за который папка ещё не загрузилась.
+    internal struct ShellPatience
+    {
+        internal const int Asks = 3, WaitMs = 1500;
+        private int _asked;
+        private long _since;
+
+        public void Reset() { _asked = 0; }
+
+        public bool Exhausted(long nowMs)
+        {
+            if (_asked++ == 0) _since = nowMs;
+            return _asked >= Asks && nowMs - _since >= WaitMs;
+        }
+    }
+
+    // Вкладка окна Проводника: её собственное окно и папка. Path: null — оболочка не ответила,
+    // "" — открыта не папка («Этот компьютер», «Главная»).
+    internal struct ExplorerTab
+    {
+        public readonly IntPtr Window;
+        public readonly string Path;
+
+        public ExplorerTab(IntPtr window, string path) { Window = window; Path = path; }
+    }
+
     // ------------------------------------------------------------------ //
     //  Знает, какое окно Проводника впереди, какую папку оно показывает и где стоит на экране.
     //  Хуки WinEvent дают мгновенную реакцию; медленный таймер — страховка для того, что хуки пропускают
@@ -196,12 +247,15 @@ namespace SysDeck.FolderSize
         private readonly System.Windows.Forms.Timer _poll = new System.Windows.Forms.Timer();
         private readonly Win32.WinEventProc _callback;         // поле: делегат обязан пережить хук
         private readonly uint _ownProcessId = (uint)Process.GetCurrentProcess().Id;
+        private readonly Stopwatch _sinceStart = Stopwatch.StartNew();
 
         private IntPtr _foregroundHook, _minimizeHook, _scopedHook;
         private uint _scopedProcessId;
 
         private IntPtr _tracked;
-        private string _trackedTitle;
+        private ExplorerPlace _place;                          // место, для которого путь уже спрошен и получен
+        private ExplorerPlace _asked;                          // место последнего вопроса
+        private ShellPatience _patience;                       // и сколько на него нет ответа
         private ExplorerState _state = ExplorerState.Hidden;
         private bool _disposed;
 
@@ -217,7 +271,7 @@ namespace SysDeck.FolderSize
         {
             _callback = OnWinEvent;
             _poll.Interval = 600;
-            _poll.Tick += delegate { Evaluate(false); };
+            _poll.Tick += delegate { Evaluate(false, true); };
         }
 
         public void Start()
@@ -225,11 +279,11 @@ namespace SysDeck.FolderSize
             _foregroundHook = Hook(Win32.EVENT_SYSTEM_FOREGROUND, Win32.EVENT_SYSTEM_FOREGROUND, 0);
             _minimizeHook = Hook(Win32.EVENT_SYSTEM_MINIMIZESTART, Win32.EVENT_SYSTEM_MINIMIZEEND, 0);
             _poll.Start();
-            Evaluate(false);
+            Evaluate(false, true);
         }
 
         // Пересмотреть сейчас — после ручного обновления или когда панель показана снова.
-        public void Refresh() { Evaluate(true); }
+        public void Refresh() { Evaluate(true, true); }
 
         private IntPtr Hook(uint min, uint max, uint processId)
         {
@@ -244,23 +298,26 @@ namespace SysDeck.FolderSize
                 case Win32.EVENT_SYSTEM_FOREGROUND:
                 case Win32.EVENT_SYSTEM_MINIMIZESTART:
                 case Win32.EVENT_SYSTEM_MINIMIZEEND:
-                    Evaluate(false);
+                    Evaluate(false, true);
                     break;
                 // Привязаны к процессу отслеживаемого Проводника, поэтому здесь тихо.
-                case Win32.EVENT_OBJECT_LOCATIONCHANGE:
                 case Win32.EVENT_OBJECT_NAMECHANGE:
                 case Win32.EVENT_OBJECT_DESTROY:
-                    if (hwnd == _tracked) Evaluate(false);
+                    if (hwnd == _tracked) Evaluate(false, true);
+                    break;
+                // Идёт потоком, пока окно тащат: вид папки от этого не меняется, искать его каждый раз незачем.
+                case Win32.EVENT_OBJECT_LOCATIONCHANGE:
+                    if (hwnd == _tracked) Evaluate(false, false);
                     break;
             }
         }
 
-        private void Evaluate(bool force)
+        private void Evaluate(bool force, bool lookAtView)
         {
             if (_disposed) return;
             try
             {
-                ExplorerState next = Resolve(force);
+                ExplorerState next = Resolve(force, lookAtView);
                 if (force || !next.SameAs(_state))
                 {
                     _state = next;
@@ -275,7 +332,7 @@ namespace SysDeck.FolderSize
             }
         }
 
-        private ExplorerState Resolve(bool force)
+        private ExplorerState Resolve(bool force, bool lookAtView)
         {
             IntPtr foreground = Win32.GetForegroundWindow();
             bool explorerInFront = IsExplorerWindow(foreground);
@@ -308,14 +365,25 @@ namespace SysDeck.FolderSize
             // программой, на которую пользователь переключился.
             bool showing = explorerInFront || ours || Win32.IsAnyPartShowing(_tracked, bounds);
 
-            // Спросить оболочку — дорогая часть: только когда сменился заголовок (переход или вкладка),
-            // окно, или обновление попросили явно.
-            string path = _state.Path;
-            if (force || _state.Hwnd != _tracked || !string.Equals(title, _trackedTitle, StringComparison.Ordinal) || path == null)
+            // Спросить оболочку — дорогая часть: только когда сменилось место (окно, вкладка, заголовок, вид
+            // папки) или обновление попросили явно. Не ответила — место не запоминается, и следующий опрос спросит
+            // снова: раньше один неудачный ответ оставлял прежнюю папку до смены заголовка.
+            string path = _state.Hwnd == _tracked ? _state.Path : null;
+            ExplorerPlace place = new ExplorerPlace(_tracked, ShellPathResolver.ActiveTab(_tracked), title,
+                                                    lookAtView ? ExplorerListReader.ActiveShellView(_tracked) : IntPtr.Zero);
+            bool appeared = path != null && path.Length == 0 && place.ViewAppeared(_place);
+            if (force || path == null || appeared || place.DiffersFrom(_place))
             {
-                path = _resolver.Resolve(_tracked, title) ?? path;
-                _trackedTitle = title;
+                string found = _resolver.Resolve(_tracked, place.Tab, title);
+                if (found != null || place.DiffersFrom(_asked) || place.ViewAppeared(_asked)) _patience.Reset();
+                _asked = place;
+                // «Главная» не отвечает никогда: у неё нет ни документа, ни папки. Подождать загрузку — и признать,
+                // что папки нет, иначе панель показывала бы размеры прошлой вкладки.
+                if (found == null && _patience.Exhausted(_sinceStart.ElapsedMilliseconds)) found = "";
+                _place = found == null ? new ExplorerPlace() : place;
+                path = found ?? path;
             }
+            else if (_place.View == IntPtr.Zero) _place = place;
             return new ExplorerState(_tracked, path, bounds, showing);
         }
 
@@ -323,7 +391,7 @@ namespace SysDeck.FolderSize
         {
             if (_tracked == hwnd) return;
             _tracked = hwnd;
-            _trackedTitle = null;
+            _place = new ExplorerPlace();
             ScopeHookTo(hwnd);
         }
 
@@ -405,11 +473,24 @@ namespace SysDeck.FolderSize
             }
         }
 
-        // Windows 11 держит несколько вкладок за одним HWND, так что окно может соответствовать нескольким
-        // папкам. Заголовок окна всегда следует за АКТИВНОЙ вкладкой — им ничья и разрешается.
-        public string Resolve(IntPtr hwnd, string windowTitle)
+        private const string TabClass = "ShellTabWindowClass";
+        private static Guid _sidTopLevelBrowser = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");
+        private static Guid _iidOleWindow = new Guid("00000114-0000-0000-C000-000000000046");
+
+        // Активная вкладка — первая среди окон вкладок по порядку наложения. Видимость не годится: видимыми числятся все.
+        internal static IntPtr ActiveTab(IntPtr explorerHwnd)
         {
-            List<string> candidates = new List<string>(4);
+            return ExplorerWin32.FindWindowEx(explorerHwnd, IntPtr.Zero, TabClass, null);
+        }
+
+        // Windows 11 держит несколько вкладок за одним HWND, и оболочка перечисляет их все, не говоря, какая
+        // активна. Каждая запись знает окно своей вкладки — по нему и выбирается. Прежде активная угадывалась по
+        // заголовку, а он показывает имя для людей: «Загрузки» при папке Downloads не совпадали ни с чем, и
+        // панель оставалась на первой вкладке.
+        // Ответ: путь; "" — активна не папка; null — неизвестно, спросить ещё раз.
+        public string Resolve(IntPtr hwnd, IntPtr activeTab, string windowTitle)
+        {
+            List<ExplorerTab> tabs = new List<ExplorerTab>(4);
             object windows = null;
             try
             {
@@ -427,8 +508,10 @@ namespace SysDeck.FolderSize
                         item = Invoke(windows, "Item", BindingFlags.InvokeMethod, i);
                         if (item == null) continue;
                         if (Convert.ToInt64(Invoke(item, "HWND", BindingFlags.GetProperty) ?? 0L) != target) continue;
-                        string path = ReadFolderPath(item);
-                        if (path != null && !ContainsIgnoreCase(candidates, path)) candidates.Add(path);
+                        IntPtr tab = activeTab == IntPtr.Zero ? IntPtr.Zero : OwnTab(TabWindowOf(item), hwnd);
+                        // Папка чужой вкладки не нужна — не ходить за ней в explorer.exe.
+                        if (tab != IntPtr.Zero && tab != activeTab) continue;
+                        tabs.Add(new ExplorerTab(tab, ReadFolderPath(item)));
                     }
                     catch (COMException) { }                // окно, закрывшееся посреди перечисления, — норма
                     catch (TargetInvocationException) { }
@@ -452,7 +535,44 @@ namespace SysDeck.FolderSize
             {
                 Release(windows);
             }
-            return Pick(candidates, windowTitle);
+            return PickTab(tabs, activeTab, windowTitle);
+        }
+
+        // Windows 10 называет вместо вкладки само окно Проводника: это «вкладок нет», а не «чужая вкладка».
+        internal static IntPtr OwnTab(IntPtr named, IntPtr explorer) { return named == explorer ? IntPtr.Zero : named; }
+
+        internal static string PickTab(List<ExplorerTab> tabs, IntPtr activeTab, string windowTitle)
+        {
+            if (activeTab != IntPtr.Zero)
+                foreach (ExplorerTab t in tabs)
+                    if (t.Window == activeTab) return t.Path;
+            // Вкладок нет (Windows 10) или запись не назвала своё окно — остаётся заголовок.
+            List<string> candidates = new List<string>(tabs.Count);
+            bool virtualFolder = false;
+            foreach (ExplorerTab t in tabs)
+            {
+                if (t.Window != IntPtr.Zero || t.Path == null) continue;
+                if (t.Path.Length == 0) virtualFolder = true;
+                else if (!ContainsIgnoreCase(candidates, t.Path)) candidates.Add(t.Path);
+            }
+            return Pick(candidates, windowTitle) ?? (virtualFolder ? "" : null);
+        }
+
+        private static IntPtr TabWindowOf(object shellWindow)
+        {
+            IOleServiceProvider provider = shellWindow as IOleServiceProvider;
+            if (provider == null) return IntPtr.Zero;
+            object browser = null;
+            try
+            {
+                IntPtr window;
+                if (provider.QueryService(ref _sidTopLevelBrowser, ref _iidOleWindow, out browser) < 0) return IntPtr.Zero;
+                IOleWindow ole = browser as IOleWindow;
+                return ole != null && ole.GetWindow(out window) >= 0 ? window : IntPtr.Zero;
+            }
+            catch (COMException) { return IntPtr.Zero; }
+            catch (InvalidCastException) { return IntPtr.Zero; }
+            finally { Release(browser); }
         }
 
         private static bool ContainsIgnoreCase(List<string> list, string value)
@@ -473,7 +593,7 @@ namespace SysDeck.FolderSize
                 self = Invoke(folder, "Self", BindingFlags.GetProperty);
                 if (self == null) return null;
                 string path = Invoke(self, "Path", BindingFlags.GetProperty) as string;
-                return IsRealDirectory(path) ? path : null;
+                return IsRealDirectory(path) ? path : "";
             }
             catch (COMException) { return null; }            // окна в духе Internet Explorer и виртуальные папки
             catch (MissingMemberException) { return null; }
@@ -552,6 +672,23 @@ namespace SysDeck.FolderSize
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool IsChild(IntPtr parent, IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
+    }
+
+    [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IOleServiceProvider
+    {
+        [PreserveSig]
+        int QueryService(ref Guid service, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object result);
+    }
+
+    [ComImport, Guid("00000114-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IOleWindow
+    {
+        [PreserveSig]
+        int GetWindow(out IntPtr window);
     }
 
     internal sealed class ExplorerRow

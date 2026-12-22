@@ -45,13 +45,16 @@ namespace SysDeck.FolderSize
         private const int THREAD_MODE_BACKGROUND_BEGIN = 0x00010000;
         private const int THREAD_MODE_BACKGROUND_END = 0x00020000;
 
+        // Тесты карты выключают: на занятом диске фоновое чтение ждёт минутами, и падала бы не логика, а очередь к диску.
+        internal static bool Enabled = true;
+
         [ThreadStatic] private static bool _on;
 
         public static bool IsOn { get { return _on; } }
 
         public static void Begin()
         {
-            if (_on) return;
+            if (_on || !Enabled) return;
             _on = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
         }
 
@@ -303,9 +306,17 @@ namespace SysDeck.FolderSize
         {
             // Переименованная или перенесённая папка уносит своё поддерево с собой: без этого её содержимое
             // пришлось бы выбросить в старом месте и обойти заново в новом.
-            lock (_sync) { if (_root != null && !_building) Move(e.OldFullPath, e.FullPath); }
-            Touch(ParentOf(e.OldFullPath));
+            string old = OldPathOf(e);
+            lock (_sync) { if (_root != null && !_building) Move(old, e.FullPath); }
+            Touch(ParentOf(old));
             Touch(ParentOf(e.FullPath));
+        }
+
+        // Не e.OldFullPath: на пути длиннее 260 знаков это свойство бросает PathTooLongException, а поток наблюдателя
+        // ничем не прикрыт — падал весь процесс. Старого имени может не быть, если Windows успела сообщить только новое.
+        private string OldPathOf(RenamedEventArgs e)
+        {
+            return string.IsNullOrEmpty(e.OldName) ? null : _rootPath.TrimEnd('\\') + "\\" + e.OldName;
         }
 
         // Переполнение буфера: изменений было больше, чем Windows смогла описать. Где именно — неизвестно,

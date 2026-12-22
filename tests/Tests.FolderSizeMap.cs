@@ -30,9 +30,16 @@ namespace SysDeck.Tests
             MapRetrievalPointers();
             MapBackgroundIo();
             MapBackgroundMeasure(t);
-            MapCrawl(t);
-            MapLive();
-            MapEngine();
+            // Дальше проверяется логика карты, а не очередь к диску: фоновый приоритет проверен выше отдельно.
+            BackgroundIo.Enabled = false;
+            try
+            {
+                MapCrawl(t);
+                MapLive();
+                MapLongRename();
+                MapEngine();
+            }
+            finally { BackgroundIo.Enabled = true; }
         }
 
         private static bool WaitFor(Func<bool> done, int timeoutMs)
@@ -249,6 +256,37 @@ namespace SysDeck.Tests
                 bool rechecked = WaitFor(delegate { return map.IsComplete && map.Listings - before >= 4; }, MapWaitMs);
                 T.Check("overflow: every folder is read again and the map is complete", rechecked, (map.Listings - before) + " listings");
                 T.Eq("overflow: same total after the recheck", 300L, map.RootStats.Bytes);
+            }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool MoveFileW(string from, string to);
+
+        // ---------- переименование глубже 260 знаков: .NET бросает исключение в потоке наблюдателя, и процесс падает целиком ----------
+        private static void MapLongRename()
+        {
+            string root = Fx.MakeDir(Fx.Root, "fs-map-long");
+            string deep = root;
+            for (int i = 0; i < 3; i++)
+            {
+                deep += "\\" + new string((char)('p' + i), 90);
+                if (!Fx.MakeLongDir(deep)) { T.Skip("long rename", "the long folder was not created"); return; }
+            }
+            string was = deep + "\\was", now = deep + "\\now";
+            if (!Fx.MakeLongDir(was) || !Fx.MakeLongFile(was + "\\f.bin", 100)) { T.Skip("long rename", "the long file was not created"); return; }
+            using (VolumeMaps maps = VolumeMaps.ForRoots(root))
+            {
+                VolumeMap map = maps.For(root);
+                if (!WaitFor(delegate { return map.IsComplete; }, MapWaitMs)) { T.Check("long rename: the crawl finishes", false); return; }
+                T.Eq("long rename: the deep folder is counted", 100L, ReadOne(map, deep, "was").Stats.Bytes);
+                T.Check("long rename: the folder is renamed on disk", MoveFileW(@"\\?\" + was, @"\\?\" + now));
+                bool moved = WaitFor(delegate
+                {
+                    MapEntry[] e = map.Read(deep, new string[] { "was", "now" });
+                    return !e[0].Found && e[1].Found && e[1].Complete && e[1].Stats.Bytes == 100;
+                }, MapWaitMs);
+                T.Check("long rename: the map follows a rename deeper than 260 characters", moved);
+                T.Eq("long rename: the root total is the same", 100L, map.RootStats.Bytes);
             }
         }
 

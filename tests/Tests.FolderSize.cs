@@ -430,6 +430,43 @@ namespace SysDeck.Tests
         private static void WriteU16(byte[] b, int o, ushort v) { b[o] = (byte)v; b[o + 1] = (byte)(v >> 8); }
         private static void WriteU32(byte[] b, int o, uint v) { WriteU16(b, o, (ushort)v); WriteU16(b, o + 2, (ushort)(v >> 16)); }
 
+        // ---------- вкладки Проводника ----------
+        private static void ExplorerTabs()
+        {
+            IntPtr first = new IntPtr(11), second = new IntPtr(22), third = new IntPtr(33);
+            List<ExplorerTab> tabs = new List<ExplorerTab>();
+            tabs.Add(new ExplorerTab(first, @"D:\Work"));
+            tabs.Add(new ExplorerTab(second, @"C:\Users\me\Downloads"));
+            tabs.Add(new ExplorerTab(third, ""));
+            T.Eq("tabs: the active tab wins although its title is a display name", @"C:\Users\me\Downloads",
+                 ShellPathResolver.PickTab(tabs, second, "Загрузки и еще 2 вкладки — проводник"));
+            T.Eq("tabs: back on the first tab", @"D:\Work", ShellPathResolver.PickTab(tabs, first, "Work и еще 2 вкладки — проводник"));
+            T.Eq("tabs: «This PC» in the active tab is not the folder of another tab", "", ShellPathResolver.PickTab(tabs, third, "Этот компьютер"));
+            T.Eq("tabs: a tab the shell has not listed yet is unknown, not the first one", null, ShellPathResolver.PickTab(tabs, new IntPtr(44), "Work"));
+
+            List<ExplorerTab> plain = new List<ExplorerTab>();
+            plain.Add(new ExplorerTab(IntPtr.Zero, @"D:\Work"));
+            T.Eq("tabs: Windows without tabs still resolves", @"D:\Work", ShellPathResolver.PickTab(plain, IntPtr.Zero, "Work"));
+
+            ExplorerPlace at = new ExplorerPlace(new IntPtr(1), first, "src", new IntPtr(100));
+            T.Check("place: nothing changed", !new ExplorerPlace(new IntPtr(1), first, "src", new IntPtr(100)).DiffersFrom(at));
+            T.Check("place: another tab with the same title is another place", new ExplorerPlace(new IntPtr(1), second, "src", new IntPtr(100)).DiffersFrom(at));
+            T.Check("place: a jump between same-named folders is another place", new ExplorerPlace(new IntPtr(1), first, "src", new IntPtr(101)).DiffersFrom(at));
+            T.Check("place: a view that was not looked at changes nothing", !new ExplorerPlace(new IntPtr(1), first, "src", IntPtr.Zero).DiffersFrom(at));
+            ExplorerPlace empty = new ExplorerPlace(new IntPtr(1), first, "src", IntPtr.Zero);
+            T.Check("place: a view that appears is worth asking about again", at.ViewAppeared(empty) && !at.ViewAppeared(at) && !empty.ViewAppeared(at) && !empty.ViewAppeared(empty));
+
+            T.Eq("tabs: Windows 10 names the window itself — that is no tab", IntPtr.Zero, ShellPathResolver.OwnTab(new IntPtr(1), new IntPtr(1)));
+            T.Eq("tabs: a tab stays a tab", first, ShellPathResolver.OwnTab(first, new IntPtr(1)));
+
+            ShellPatience p = new ShellPatience();
+            bool burst = p.Exhausted(1000) | p.Exhausted(1010) | p.Exhausted(1020) | p.Exhausted(1030);
+            T.Check("tabs: a burst of questions is not patience", !burst);
+            T.Check("tabs: no answer for a second and a half means «not a folder»", p.Exhausted(2500));
+            p.Reset();
+            T.Check("tabs: a new place is waited for from the start", !p.Exhausted(9000) && !p.Exhausted(20000) && p.Exhausted(20001));
+        }
+
         // ---------- мелочи интерфейса ----------
         private static void Helpers()
         {
@@ -437,6 +474,7 @@ namespace SysDeck.Tests
             T.Eq("the title is the leaf", "Projects", PanelForm.FolderTitle(@"D:\Work\Projects\"));
             List<string> candidates = new List<string>(new string[] { @"C:\A\Docs", @"D:\B\Docs2" });
             T.Eq("of two same-titled windows the exact leaf wins", @"D:\B\Docs2", ShellPathResolver.Pick(candidates, "Docs2"));
+            ExplorerTabs();
             T.Check("a CLSID location is not a folder", !ShellPathResolver.IsRealDirectory("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"));
             T.Check("a relative path is not a folder", !ShellPathResolver.IsRealDirectory("Documents"));
             T.Check("the fixture root is a folder", ShellPathResolver.IsRealDirectory(Fx.Root));
