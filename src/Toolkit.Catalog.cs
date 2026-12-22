@@ -353,6 +353,20 @@ namespace SysDeck.Toolkit
             keys.Params.Add(Text("shortcutName", "Починить клавиши", true, "Имя ярлыка", "Shortcut name"));
             list.Add(keys);
 
+            TkItem tips = Item("tooltip-unstick", "tooltip-unstick", TkPlace.UserHome,
+                "Зависшая подсказка Telegram", "Stuck Telegram tooltip",
+                "Над кнопками заголовка окна Windows показывает подсказку («Окно из значка», «Развернуть», «Свернуть»). "
+                + "Если окно свернуть или спрятать, пока она видна, Telegram Desktop её больше не убирает, и чёрный ярлычок "
+                + "висит поверх всего до выхода из Telegram. Скрипт прячет все видимые окна-подсказки и пишет, чьи они были; "
+                + "ничего не закрывает и не перезапускает. Ярлык «Убрать подсказку» и кнопка на «Главной».",
+                "Windows shows a tooltip over the caption buttons (“Restore”, “Maximize”, “Minimize”). If the window is minimised "
+                + "or hidden while it is visible, Telegram Desktop never removes it, and the black label stays on top of everything "
+                + "until Telegram exits. The script hides every visible tooltip window and names their owners; it closes and "
+                + "restarts nothing. The “Clear tooltip” shortcut and the button on the “Home” page.");
+            tips.Params.Add(Bool("shortcut", true, "Ярлык на рабочем столе", "Desktop shortcut"));
+            tips.Params.Add(Text("shortcutName", "Убрать подсказку", true, "Имя ярлыка", "Shortcut name"));
+            list.Add(tips);
+
             TkItem tv = Item("tv-switch", "tv-switch", TkPlace.UserHome,
                 "Выключатель телевизора на HDMI", "HDMI TV switch",
                 "Выключенный телевизор на HDMI может переподключаться каждые несколько секунд, и каждый раз Windows перестраивает "

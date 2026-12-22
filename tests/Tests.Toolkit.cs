@@ -327,6 +327,7 @@ namespace SysDeck.Tests
             ReaperFixture(hive);
             AudioFixture(hive);
             KeyWatchFixture(hive);
+            TooltipFixture(hive);
             OtherFixtures(hive);
         }
 
@@ -464,6 +465,35 @@ namespace SysDeck.Tests
 
             T.Eq("toolkit: fixture — key watcher remove succeeds", null, TkEngine.Remove(it, env, log));
             T.Eq("toolkit: fixture — after remove the item is not installed", TkState.NotInstalled, TkEngine.Probe(it, env).State);
+        }
+
+        // Подсказка Telegram: только скрипт и ярлык, без задач Планировщика и без прав администратора.
+        private static void TooltipFixture(RegistryKey hive)
+        {
+            List<string> log = new List<string>();
+            FakeScheduler sch;
+            TkEnv env = Fixture("tooltip", hive, out sch);
+            TkItem it = TkCatalog.Find("tooltip-unstick");
+            T.Check("toolkit: the tooltip item exists and needs no administrator rights", it != null && !it.Admin && it.Tasks.Length == 0);
+            T.Eq("toolkit: fixture — the tooltip item is not installed at first", TkState.NotInstalled, TkEngine.Probe(it, env).State);
+
+            T.Eq("toolkit: fixture — tooltip install succeeds", null, TkEngine.Install(it, it.Defaults(), env, log));
+            string dir = TkEngine.DeployDir(it, env);
+            T.Check("toolkit: fixture — the tooltip script lands where the old desktop shortcut pointed",
+                    dir == Path.Combine(env.UserProfile, @"Tools\tooltip-unstick") && File.Exists(Path.Combine(dir, "unstick-tooltips.ps1")));
+            T.Check("toolkit: fixture — the tooltip item registers no tasks", sch.Tasks.Count == 0);
+            TkStatus s = TkEngine.Probe(it, env);
+            T.Check("toolkit: fixture — installed tooltip item probes as OK", s.State == TkState.Ok, s.State.ToString());
+
+            string lnk = Path.Combine(env.Desktop, "Убрать подсказку.lnk");
+            T.Eq("toolkit: fixture — no shortcut file reads back as shortcut off", "false", s.Values["shortcut"]);
+            File.WriteAllText(lnk, "");
+            T.Eq("toolkit: fixture — the shortcut file reads back as shortcut on", "true", TkEngine.Probe(it, env).Values["shortcut"]);
+            File.Delete(lnk);
+
+            T.Eq("toolkit: fixture — tooltip remove succeeds", null, TkEngine.Remove(it, env, log));
+            T.Check("toolkit: fixture — after remove the tooltip item is gone",
+                    TkEngine.Probe(it, env).State == TkState.NotInstalled && !File.Exists(Path.Combine(dir, "unstick-tooltips.ps1")));
         }
 
         private static void OtherFixtures(RegistryKey hive)

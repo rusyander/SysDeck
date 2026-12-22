@@ -62,6 +62,9 @@ namespace SysDeck
                     ToolkitButton(f, Tr.S("Что зажато сейчас", "What is held now"), false,
                         delegate { ToolkitConsole(ToolkitScript(it, "unstick-modifiers.ps1"), "-WhatIf", false); });
                     break;
+                case "tooltip-unstick":
+                    ToolkitButton(f, Tr.S("Убрать подсказку сейчас", "Clear tooltip now"), false, delegate { HomeUnstickTooltip(); });
+                    break;
                 case "docker-maint":
                     ToolkitButton(f, Tr.S("Отчёт Docker", "Docker report"), false,
                         delegate { ToolkitConsole(ToolkitScript(it, "docker-maint.ps1"), "", false); });
@@ -109,6 +112,12 @@ namespace SysDeck
         private void HomeUnstickKeys()
         {
             ToolkitConsole(ToolkitScript(TkCatalog.Find("win-key-watch"), "unstick-modifiers.ps1"), "", false);
+        }
+
+        // Окно консоли и так остаётся открытым с отчётом, поэтому трёхсекундная пауза скрипта не нужна.
+        private void HomeUnstickTooltip()
+        {
+            ToolkitConsole(ToolkitScript(TkCatalog.Find("tooltip-unstick"), "unstick-tooltips.ps1"), "-NoWait", false);
         }
 
         private void ToolkitInstallChecked()

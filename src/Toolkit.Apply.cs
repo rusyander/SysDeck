@@ -39,6 +39,7 @@ namespace SysDeck.Toolkit
                 {
                     case "audio-fix": AudioExtras(env, dir, v, log, errors); break;
                     case "win-key-watch": KeyWatchExtras(env, dir, v, log, errors); break;
+                    case "tooltip-unstick": TooltipExtras(env, dir, v, log, errors); break;
                     case "mpo-fix": SetMpo(env, true); log.Add("OverlayTestMode = 5"); break;
                     case "wslconfig": WriteWsl(env, v, log); break;
                     case "claude-hook": RegisterHook(env, true, log); break;
@@ -90,6 +91,7 @@ namespace SysDeck.Toolkit
                 {
                     case "audio-fix": if (env.Live) RemoveShortcuts(env, "audio-fix.ps1", null, log); break;
                     case "win-key-watch": if (env.Live) RemoveShortcuts(env, "unstick-modifiers.ps1", null, log); break;
+                    case "tooltip-unstick": if (env.Live) RemoveShortcuts(env, "unstick-tooltips.ps1", null, log); break;
                     case "mpo-fix": SetMpo(env, false); log.Add(Tr.S("MPO возвращён как было", "MPO restored")); break;
                     case "wslconfig": WriteWsl(env, null, log); break;
                     case "claude-hook": RegisterHook(env, false, log); break;
@@ -329,6 +331,27 @@ namespace SysDeck.Toolkit
                     // main.cpl,5 — значок клавиатуры из панели управления.
                     Shortcut(env, Path.Combine(dir, "unstick-modifiers.ps1"), dir, keep, Path.Combine(env.SystemDir, "main.cpl") + ",5",
                              Tr.S("Снять зависшие клавиши", "Release stuck keys"), false);
+                    log.Add(Tr.S("ярлык: ", "shortcut: ") + keep);
+                }
+            }
+            catch (Exception ex) { errors.Add(Tr.S("ярлык: ", "shortcut: ") + ex.Message); }
+        }
+
+        // ---------- подсказки ----------
+
+        private static void TooltipExtras(TkEnv env, string dir, Dictionary<string, string> v, List<string> log, List<string> errors)
+        {
+            if (!env.Live) return;
+            string keep = v["shortcut"] == "true" ? Path.Combine(env.Desktop, TkParamSafeName(v["shortcutName"]) + ".lnk") : null;
+            try
+            {
+                // Ярлык, поставленный когда-то install-shortcut.ps1, ведёт на тот же скрипт и уступает место этому.
+                RemoveShortcuts(env, "unstick-tooltips.ps1", keep, log);
+                if (keep != null)
+                {
+                    // shell32.dll,131 — тот же значок, что был у ярлыка до SysDeck.
+                    Shortcut(env, Path.Combine(dir, "unstick-tooltips.ps1"), dir, keep, Path.Combine(env.SystemDir, "shell32.dll") + ",131",
+                             Tr.S("Спрятать зависшую всплывающую подсказку", "Hide a stuck tooltip"), false);
                     log.Add(Tr.S("ярлык: ", "shortcut: ") + keep);
                 }
             }

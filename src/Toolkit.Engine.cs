@@ -356,6 +356,11 @@ namespace SysDeck.Toolkit
                 case "win-key-watch":
                     ReadKeyWatch(env, s, v);
                     break;
+                case "tooltip-unstick":
+                    // Ярлык — файл на рабочем столе; у неустановленного пункта остаётся значение по умолчанию.
+                    if (s.AnyPresent)
+                        v["shortcut"] = File.Exists(Path.Combine(env.Desktop, TkParamSafeName(v["shortcutName"]) + ".lnk")) ? "true" : "false";
+                    break;
                 case "wslconfig":
                     ReadWsl(env, s, v);
                     break;

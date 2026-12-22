@@ -48,11 +48,13 @@ States in the list:
 | Claude Code hook | runs the process reaper when a Claude Code session ends; needs the reaper and Node.js | session end | — |
 | HDMI TV switch | detaches and re-attaches an HDMI TV in software, so a switched-off TV stops shaking the desktop | by hand | TV name, hardware id |
 | Stuck key watcher | clears a latched modifier (LWIN, SHIFT, ALT, CTRL) and records which rule fired; “Unstick keys” shortcut | all the time after sign-in | autostart, shortcut |
+| Stuck Telegram tooltip | hides the “Restore” caption tooltip Telegram Desktop leaves on top of everything after its window is minimised; closes nothing; “Clear tooltip” shortcut | by hand | shortcut |
 
 Some scripts have buttons of their own: "What it would reap now" (a dry run of the reaper, ends nothing),
 "Fix sound now" and "Check the device", "Docker report", "Restart WSL", "TV off", "TV on", "TV status",
-"Install module" (DisplayConfig for the TV switch, from the PowerShell Gallery), "Unstick keys now" and "What is held now".
-The audio repair and the key release are on the "Home" page too, as separate buttons.
+"Install module" (DisplayConfig for the TV switch, from the PowerShell Gallery), "Unstick keys now", "What is held now"
+and "Clear tooltip now".
+The audio repair, the key release and the stuck-tooltip cleanup are on the "Home" page too, as separate buttons.
 
 ## Rights and safety
 
