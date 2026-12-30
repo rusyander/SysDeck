@@ -151,7 +151,10 @@ function Limit-Journal {
   Move-Item -Path $new -Destination $csv -Force
 }
 
-if ($TrimOnly) { Limit-Journal; return }
+# Called from outside (proc-reaper, every 4 hours). A watcher started before 30.12.2026 still has the old trimming in
+# memory and gets stuck once the journal passes 3 MB, so from outside it is cut earlier than that. Only a restart of
+# the computer renews such a watcher (system rights), and nobody has to restart for it.
+if ($TrimOnly) { $csvLimit = 2.5MB; Limit-Journal; return }
 
 # ---------------------------------------------------------------- install / uninstall
 
