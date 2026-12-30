@@ -57,7 +57,10 @@ namespace SysDeck.FolderSize
     {
         private const int ChunkSize = 4 * 1024 * 1024;
         private const uint RootIndex = 5;                  // закреплено форматом: запись 5 — всегда корень тома
-        private const long MaxRecords = 20000000;          // ~13 байт ОЗУ на запись; выше разумнее обход
+        // Прежний предел в 20 млн записей оказался меньше настоящего диска (20,4 млн), а таблица NTFS не уменьшается:
+        // диск навсегда уходил в обход. Предел теперь — только размер массивов, а решает свободная память.
+        private const long MaxRecords = 200000000;
+        private const long BytesPerRecord = 120;           // таблица, имена, ссылки и дерево папок вместе, с запасом
 
         private const uint AttrAttributeList = 0x20;
         private const uint AttrFileName = 0x30;
@@ -96,9 +99,10 @@ namespace SysDeck.FolderSize
                 List<Extent> extents = ReadMftDataAttribute(firstRecord, geometry, out dataSize)
                                        ?? QueryMftExtents(drive, geometry, out dataSize);
                 long recordCount = dataSize / geometry.RecordSize;
-                if (recordCount <= 0 || recordCount > MaxRecords)
-                    throw new NotSupportedException(Tr.S("В $MFT тома " + drive + ": " + recordCount + " записей — вне поддерживаемого диапазона",
-                                                         "$MFT of volume " + drive + ": has " + recordCount + " records — outside the supported range"));
+                bool later;
+                string refusal = Refusal(drive, recordCount, FreeMemory(), out later);
+                if (later) throw new InsufficientMemoryException(refusal);
+                if (refusal != null) throw new NotSupportedException(refusal);
 
                 MftStream stream = new MftStream(volume, extents, geometry.ClusterSize, dataSize);
                 long[] sizes = new long[recordCount];
@@ -112,6 +116,27 @@ namespace SysDeck.FolderSize
                 FsLog.Trace("MFT " + drive + ": " + recordCount + " records, " + dirs.Count + " dirs in " + sw.ElapsedMilliseconds + " ms");
                 return new NtfsVolumeIndex(drive, dirs, recordCount);
             }
+        }
+
+        // Почему таблицу этого тома читать нельзя; null — можно. later — мешает только нехватка памяти сейчас.
+        internal static string Refusal(char drive, long recordCount, long freeMemory, out bool later)
+        {
+            later = false;
+            if (recordCount <= 0 || recordCount > MaxRecords)
+                return Tr.S("В $MFT тома " + drive + ": " + recordCount + " записей — вне поддерживаемого диапазона",
+                            "$MFT of volume " + drive + ": has " + recordCount + " records — outside the supported range");
+            long need = recordCount * BytesPerRecord;
+            later = need > freeMemory;
+            if (!later) return null;
+            return Tr.S("Для $MFT тома " + drive + ": нужно " + need / 1048576 + " МБ памяти, столько сейчас не свободно",
+                        "$MFT of volume " + drive + ": needs " + need / 1048576 + " MB of memory, which are not free now");
+        }
+
+        private static long FreeMemory()
+        {
+            Native.MEMORYSTATUSEX m = new Native.MEMORYSTATUSEX();
+            m.dwLength = (uint)Marshal.SizeOf(typeof(Native.MEMORYSTATUSEX));
+            return Native.GlobalMemoryStatusEx(ref m) ? (long)m.ullAvailPhys : long.MaxValue;
         }
 
         private static void ScanRecords(MftStream stream, VolumeGeometry geometry, long recordCount,

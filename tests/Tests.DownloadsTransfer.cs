@@ -227,7 +227,8 @@ namespace SysDeck.Tests
                 Stopwatch w = Stopwatch.StartNew();
                 string id = Add(e, srv.Url("busy.bin"));
                 string goneId = Add(e, srv.Url("gone.bin"));
-                bool done = WaitFor(delegate { return StateOf(e, id) == DlState.Completed; }, 15000);
+                // Проверяется, что повтор доводит до успеха, а не скорость: на занятом диске запись файла однажды не уложилась в 15 с.
+                bool done = WaitFor(delegate { return StateOf(e, id) == DlState.Completed; }, 60000);
                 T.Check("503 with Retry-After is retried until success", done && busy.Requests == 3, Info(e, id) + " requests=" + busy.Requests);
                 T.Check("the server pause was honoured (≥ 2 s for two 1 s pauses)", w.ElapsedMilliseconds >= 1900, w.ElapsedMilliseconds.ToString());
                 T.Eq("attempts reset after success", 0, e.Find(id).Attempts);

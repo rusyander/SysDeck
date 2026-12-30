@@ -84,13 +84,17 @@ namespace SysDeck.FolderSize
         private const int Workers = 2;
         private const int DebounceMs = 2000;
         private const int MinQuietMs = 3000;
-        private const int CostFactor = 50;               // папка перечитывается не чаще, чем раз в 50 своих чтений
+        private const int MaxQuietMs = 10000;            // и ещё по миллисекунде на имя: долгое чтение маленькой папки — это очередь к диску, а не её цена
+        private const int CostFactor = 50;               // папка перечитывается не чаще, чем раз в 50 своих чтений; весь диск — тоже
+        private const int WatcherBuffer = 1024 * 1024;   // диски локальные: предел 64 КБ касается только сетевых путей
         private const int ChangedEveryMs = 1000;
         private const int LateLimit = 100000;
         private const int SmallKids = 8;
         private const uint ReparseAttribute = 0x400;
         private static readonly TimeSpan MftRefresh = TimeSpan.FromHours(6);
-        private static readonly TimeSpan MftOverflowGap = TimeSpan.FromMinutes(2);
+        internal int PassCostFactor = CostFactor;        // во столько раз перерыв между полными обходами длиннее самого обхода
+        internal TimeSpan TableGap = TimeSpan.FromMinutes(2);       // между чтениями таблицы после потока изменений
+        internal TimeSpan TableRetry = TimeSpan.FromMinutes(10);    // памяти не хватило: когда попробовать снова
 
         private readonly object _sync = new object();
         private readonly string _rootPath;
@@ -111,11 +115,14 @@ namespace SysDeck.FolderSize
         private string _focusPath;
         private bool _rebuild, _building, _mftFailed, _completeNoted;
         private long _rebuildNotBefore;
+        private bool _recheck, _fullPass;                // весь диск пора перечитать; полный обход идёт сейчас
+        private long _recheckNotBefore, _fullPassFrom;
         private long _builtAtTicks;
         private int _buildPercent;
         private long _itemsSeen;
         private int _changed;
         private long _listings;
+        private long _overflows;
         private bool _disposed;
 
         public event Action<VolumeMap> Changed;          // не чаще раза в секунду, на фоновом потоке
@@ -202,6 +209,12 @@ namespace SysDeck.FolderSize
         // Сколько папок прочитано с диска за жизнь карты — тесты сверяют, что изменение не вызвало обход.
         internal long Listings { get { return Interlocked.Read(ref _listings); } }
 
+        // Сколько раз Windows не смогла описать изменения по одному (для maps.json и тестов).
+        internal long Overflows { get { return Interlocked.Read(ref _overflows); } }
+
+        // Сколько ещё ждать до следующего полного обхода.
+        internal long FullPassPauseMs { get { lock (_sync) return Math.Max(0, (_recheckNotBefore - Now()) / TimeSpan.TicksPerMillisecond); } }
+
         // ---------------- что смотрит человек ----------------
 
         // Показанная папка читается раньше всего остального. Если до неё обход ещё не дошёл, первыми идут
@@ -283,7 +296,7 @@ namespace SysDeck.FolderSize
             {
                 FileSystemWatcher w = new FileSystemWatcher(_rootPath);
                 w.IncludeSubdirectories = true;
-                w.InternalBufferSize = 64 * 1024;
+                w.InternalBufferSize = WatcherBuffer;
                 w.NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size;
                 w.Created += OnEntry;
                 w.Deleted += OnEntry;
@@ -321,8 +334,12 @@ namespace SysDeck.FolderSize
 
         // Переполнение буфера: изменений было больше, чем Windows смогла описать. Где именно — неизвестно,
         // поэтому карта перепроверяется вся, в фоне: из $MFT заново или обходом с прежними числами на экране.
+        // Но не сразу: полный проход подчиняется тому же правилу, что и чтение одной папки, — не чаще, чем раз в
+        // 50 своих длительностей. Без этого диск на 3,6 млн папок обходился по кругу: проход — полчаса, за это
+        // время новое переполнение, и снова с начала. Идущий проход тоже доходит до конца.
         private void OnWatchError(object sender, ErrorEventArgs e)
         {
+            Interlocked.Increment(ref _overflows);
             if (!Directory.Exists(_rootPath))
             {
                 Dead = true;
@@ -337,15 +354,10 @@ namespace SysDeck.FolderSize
                 if (FromMft && !_mftFailed)
                 {
                     _rebuild = true;
-                    _rebuildNotBefore = Math.Max(_rebuildNotBefore, _builtAtTicks + MftOverflowGap.Ticks);
+                    _rebuildNotBefore = Math.Max(_rebuildNotBefore, _builtAtTicks +
+                                        Math.Max(TableGap.Ticks, BuildMs * TimeSpan.TicksPerMillisecond * CostFactor));
                 }
-                else
-                {
-                    Restale(_root);
-                    _crawl.Push(_root);
-                    _focusRoot = null;
-                    RefreshFocus();
-                }
+                else _recheck = true;
                 Monitor.PulseAll(_sync);
             }
             try
@@ -367,7 +379,9 @@ namespace SysDeck.FolderSize
                 if (_building && _late.Count < LateLimit) _late.Add(dirPath);
                 if (_root == null) return;
                 MapNode n = Resolve(dirPath);
-                if (n == null || !n.Listed || n.Leaf) return;       // ещё не прочитана — обход до неё дойдёт сам
+                // Ещё не прочитана — обход до неё дойдёт сам. Но если её читают прямо сейчас, прочитанное может быть
+                // уже старым: такую папку надо перечитать.
+                if (n == null || n.Leaf || (!n.Listed && !n.Busy)) return;
                 MarkDirty(n);
             }
         }
@@ -429,6 +443,16 @@ namespace SysDeck.FolderSize
                         wait = _rebuildNotBefore - now;
                     }
                     else if (_rebuild && _mftFailed) _rebuild = false;
+                    if (_recheck && !_fullPass && !_building)
+                    {
+                        if (now >= _recheckNotBefore)
+                        {
+                            Restale(_root);
+                            _focusRoot = null;
+                            RefreshFocus();
+                        }
+                        else wait = Math.Min(wait, _recheckNotBefore - now);
+                    }
 
                     for (int i = 0; i < _dirty.Count; i++)
                     {
@@ -516,6 +540,8 @@ namespace SysDeck.FolderSize
             BackgroundIo.Begin();
             try { listing = ReadListing(path, node.Parent == null); }
             finally { BackgroundIo.End(); }
+            Action<string> read = AfterReadForTest;
+            if (read != null) read(path);
             Interlocked.Increment(ref _listings);
             long spent = cost.ElapsedTicks * TimeSpan.TicksPerSecond / Stopwatch.Frequency;
 
@@ -524,7 +550,8 @@ namespace SysDeck.FolderSize
             {
                 node.Busy = false;
                 if (!Alive(node)) return;
-                node.QuietUntilTicks = Now() + Math.Max(MinQuietMs * TimeSpan.TicksPerMillisecond, spent * CostFactor);
+                long quietLimit = (MaxQuietMs + listing.Files + listing.Dirs.Count) * TimeSpan.TicksPerMillisecond;
+                node.QuietUntilTicks = Now() + Math.Max(MinQuietMs * TimeSpan.TicksPerMillisecond, Math.Min(spent * CostFactor, quietLimit));
                 if (listing.Missing)
                 {
                     // Папки уже нет: её убирает перечитывание родителя.
@@ -743,6 +770,7 @@ namespace SysDeck.FolderSize
                 n.Pending = pending;
             }
             if (top.Parent != null) Bubble(top.Parent, 0, 0, 0, 0 + top.Pending - before, 0);
+            else BeginFullPass();
             _crawl.Push(top);
             _completeNoted = false;
         }
@@ -852,6 +880,11 @@ namespace SysDeck.FolderSize
         }
 
         // ---------------- для тестов ----------------
+
+        internal Action<string> AfterReadForTest = null; // папка прочитана, но в карту ещё не попала
+        internal Func<NtfsVolumeIndex> TableForTest = null;     // вместо $MFT: её чтение требует прав администратора
+
+        internal void HoldForTest(Action work) { lock (_sync) work(); }
 
         internal void OverflowForTest() { OnWatchError(this, new ErrorEventArgs(new InternalBufferOverflowException())); }
 

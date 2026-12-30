@@ -21,6 +21,15 @@ namespace SysDeck.FolderSize
             _crawl.Push(root);
             _focusRoot = null;
             RefreshFocus();
+            BeginFullPass();
+        }
+
+        // Всё, что случилось раньше начала прохода, он увидит сам; всё, что случится во время него и потеряется, — следующий.
+        private void BeginFullPass()
+        {
+            _recheck = false;
+            _fullPass = true;
+            _fullPassFrom = Now();
         }
 
         // $MFT читается целиком в фоне (секунды — десятки секунд на большом диске), новое дерево готовится
@@ -30,18 +39,26 @@ namespace SysDeck.FolderSize
             Stopwatch clock = Stopwatch.StartNew();
             MapNode fresh = null;
             string failure = null;
+            bool noMemory = false;
             try
             {
                 BackgroundIo.Begin();
                 NtfsVolumeIndex index;
                 try
                 {
-                    index = MftIndexBuilder.Build(_rootPath[0], delegate(int p) { _buildPercent = p; }, _cts.Token);
+                    index = TableForTest != null ? TableForTest()
+                          : MftIndexBuilder.Build(_rootPath[0], delegate(int p) { _buildPercent = p; }, _cts.Token);
                 }
                 finally { BackgroundIo.End(); }
                 fresh = FromNtfs(index.Dirs, _rootPath);
             }
             catch (OperationCanceledException) { throw; }
+            catch (OutOfMemoryException ex)
+            {
+                FsLog.ReportOnce(ex);
+                failure = ex.Message;
+                noMemory = true;
+            }
             catch (Exception ex)
             {
                 // Любая неожиданность здесь не смертельна: обход даёт те же числа, только дольше.
@@ -71,13 +88,22 @@ namespace SysDeck.FolderSize
                     }
                     RefreshFocus();
                     _completeNoted = false;
+                    _recheck = _fullPass = false;
                     NoteComplete();
                 }
                 else
                 {
-                    _mftFailed = true;
                     Failure = failure;
+                    if (noMemory)
+                    {
+                        // Не навсегда: числа пока даёт обход или прежнее чтение, а таблица пробуется снова.
+                        _rebuild = true;
+                        _rebuildNotBefore = Now() + TableRetry.Ticks;
+                    }
+                    else _mftFailed = true;
                     if (_root == null) StartCrawl();
+                    else if (FromMft && !noMemory) _recheck = true;     // потерянные изменения теперь посчитает только обход
+                    NoteComplete();                  // обход мог закончиться, пока таблица читалась
                 }
                 _late.Clear();
                 Monitor.PulseAll(_sync);
@@ -134,6 +160,11 @@ namespace SysDeck.FolderSize
         {
             if (_completeNoted || _root == null || _root.Pending != 0 || _building) return;
             _completeNoted = true;
+            if (_fullPass)
+            {
+                _fullPass = false;
+                _recheckNotBefore = Now() + (Now() - _fullPassFrom) * PassCostFactor;
+            }
             CompleteMs = _age.ElapsedMilliseconds;
             ThreadPool.QueueUserWorkItem(delegate { RaiseMilestone(); });
         }
@@ -255,6 +286,8 @@ namespace SysDeck.FolderSize
                     o.Set("bytes", Num(stats.Bytes));
                     o.Set("mftMs", Num(m.BuildMs));
                     o.Set("completeMs", Num(m.CompleteMs));
+                    o.Set("overflows", Num(m.Overflows));
+                    o.Set("nextFullPassInMs", Num(m.FullPassPauseMs));
                     if (m.Failure != null) o.Set("failure", JVal.NewStr(m.Failure));
                     o.Set("at", JVal.NewStr(DateTime.Now.ToString("s", System.Globalization.CultureInfo.InvariantCulture)));
                     root.Set(m.RootPath, o);

@@ -202,7 +202,10 @@ show above it; once they close, the panel is on top again.
   panel rows by itself within a few seconds, without navigating again. Reading runs in Windows'
   background I/O mode (lowest disk priority) on two threads: the user's work always comes first. A
   folder whose files change all the time (logs, a browser cache) is re-read at most once every few
-  seconds. The folder open in Explorer is finished before the rest. While the first map is being
+  seconds. After more changes than Windows could describe one by one, the whole drive is checked
+  again, but not in a circle: the pause before the next full check is 50 times longer than the check
+  itself, so a half-hour walk is repeated no sooner than a day later. "Refresh" on the drive root
+  does not wait for the pause. The folder open in Explorer is finished before the rest. While the first map is being
   built, last run's numbers are shown (dimmed). "Refresh" re-checks the shown folder against the
   disk. Network folders and removable drives get no map: they are counted on visit, also in
   background mode.
@@ -213,7 +216,9 @@ show above it; once they close, the panel is on top again.
   whole volume in seconds (a table scattered across the disk too — NTFS itself supplies its
   extents); a file with hard links (pnpm's `node_modules`, say) counts in every folder
   where it has a name, as in Explorer's properties. Every 6 hours, and after a burst of changes
-  Windows could not describe one by one, the map is re-read from `$MFT`. Without rights it is a
+  Windows could not describe one by one, the map is re-read from `$MFT`. The size of the table is
+  not limited; only free memory matters, about 120 MB per million records. When it is short, the
+  drive is walked as without rights and the table is tried again every 10 minutes. Without rights it is a
   regular walk: the same numbers, but the first map takes longer. The "Enable fast mode" button is one UAC prompt: it creates the
   `SysDeck FolderSize` Task Scheduler task with highest privileges and restarts
   background mode through it. From then on it starts elevated at sign-in without UAC, and
