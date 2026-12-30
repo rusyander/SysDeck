@@ -27,18 +27,21 @@ param(
   [int]    $Interval = 30,
   [switch] $Install,       # register the boot task and start watching now
   [switch] $Uninstall,
-  [switch] $Report         # print what changed between samples
+  [switch] $Report,        # print what changed between samples
+  [string] $StateDir = 'C:\ProgramData\audio-fix',   # where the journal lives; the test points it elsewhere
+  [switch] $TrimOnly       # only bring the journal below its limit, take no sample
 )
 
 $ErrorActionPreference = 'Continue'
 $root     = Split-Path -Parent $MyInvocation.MyCommand.Path
-$stateDir = 'C:\ProgramData\audio-fix'
-$csv      = Join-Path $stateDir 'audio-watch.csv'
+$csv      = Join-Path $StateDir 'audio-watch.csv'
+$csvLimit = 3MB            # a longer journal is trimmed ...
+$csvKeep  = 2MB            # ... to its newest records of this size, so the next trim is days away
 $csvCols  = 'ts','busPwr','mediaPwr','busFlags','mediaFlags','epStatus','audiodgPid','audiodgAge','asusProcs','asusSig','lastEvt'
 $csvHead  = $csvCols -join ','
 $taskName = 'AudioFix-Watch'
 
-if (-not (Test-Path $stateDir)) { New-Item -ItemType Directory -Path $stateDir -Force | Out-Null }
+if (-not (Test-Path $StateDir)) { New-Item -ItemType Directory -Path $StateDir -Force | Out-Null }
 
 # The audio device is resolved once, from the current default endpoint downwards, so
 # nothing here is hardcoded to this machine.
@@ -114,14 +117,41 @@ function Write-Sample($s) {
     $s.audiodgPid, $s.audiodgAge, $s.asusProcs, $s.asusSig, $s.lastEvt) |
     Add-Content -Path $csv -Encoding UTF8
 
-  # Keep it bounded: one line per interval is small, but this runs for weeks.
-  $f = Get-Item $csv -ErrorAction SilentlyContinue
-  if ($f -and $f.Length -gt 3MB) {
-    # The header must survive rotation, or -Report can no longer read its own log.
-    $keep = @($csvHead) + (Get-Content $csv -Tail 20000 | Where-Object { $_ -ne $csvHead })
-    Set-Content -Path $csv -Value $keep -Encoding UTF8
-  }
+  Limit-Journal
 }
+
+# Keep it bounded: one line per interval is small, but this runs for weeks. Both the limit and what stays are
+# counted in bytes. Until 30.12.2026 the limit was 3 MB and what stayed was 20000 lines (about 4 MB), and one
+# damaged line of NUL bytes (a power cut leaves them) stayed for ever: the journal never got below its limit,
+# so every sample read it all and wrote it all back. That took 0.87 of a processor thread around the clock and
+# left one sample in 20-50 minutes instead of one in 30 seconds.
+function Limit-Journal {
+  $f = Get-Item $csv -ErrorAction SilentlyContinue
+  if (-not $f -or $f.Length -le $csvLimit) { return }
+  $lines = [IO.File]::ReadAllLines($csv)
+  $left  = $csvKeep
+  $first = $lines.Length
+  while ($first -gt 0) {
+    $line = $lines[$first - 1]
+    if ($line.IndexOf([char]0) -lt 0) {
+      $left -= $line.Length + 2
+      if ($left -lt 0) { break }
+    }
+    $first--
+  }
+  $keep = New-Object System.Collections.Generic.List[string]
+  # The header must survive rotation, or -Report can no longer read its own log.
+  $keep.Add($csvHead)
+  for ($i = $first; $i -lt $lines.Length; $i++) {
+    if ($lines[$i] -and $lines[$i] -ne $csvHead -and $lines[$i].IndexOf([char]0) -lt 0) { $keep.Add($lines[$i]) }
+  }
+  # Written beside and moved over it: a power cut in the middle must not cost the whole journal.
+  $new = "$csv.new"
+  [IO.File]::WriteAllLines($new, $keep, (New-Object System.Text.UTF8Encoding $true))
+  Move-Item -Path $new -Destination $csv -Force
+}
+
+if ($TrimOnly) { Limit-Journal; return }
 
 # ---------------------------------------------------------------- install / uninstall
 
@@ -156,6 +186,8 @@ if ($Report) {
   # A log rotated by an older build can start on a data row; read it headerless then.
   $first = Get-Content $csv -TotalCount 1
   $rows  = if ($first -eq $csvHead) { Import-Csv $csv } else { Import-Csv $csv -Header $csvCols }
+  # A line damaged by a power cut is no sample.
+  $rows  = @($rows | Where-Object { $_.ts -match '^\d{4}-' })
   if (-not $rows) { Write-Host "no readable samples in $csv"; return }
   Write-Host ("samples: {0}   from {1}   to {2}" -f $rows.Count, $rows[0].ts, $rows[-1].ts)
   Write-Host ''
